@@ -88,7 +88,7 @@ function Export-PST {
                 try {
                     $ns.AddStore($Path)
                     $reopened = $ns.Stores | Where-Object { $_.FilePath -eq $Path }
-                } catch { "Error reopening exported PST: $($_.Exception.Message)" }
+                } catch { throw "Error reopening exported PST: $($_.Exception.Message)" }
 
                 # Count the total number of items in the newly created backup file
                 $reopenCount = 0
@@ -112,10 +112,10 @@ function Export-PST {
         throw "Fatal Error: Mailbox not found"
     }
     Write-Verbose "Housekeeping    : Release Outlook objects to free up memory"
-    $null = [System.Runtime.InteropServices.Marshal]::ReleaseComObject($reopened)
-    $null = [System.Runtime.InteropServices.Marshal]::ReleaseComObject($backup)
-    $null = [System.Runtime.InteropServices.Marshal]::ReleaseComObject($store)
-    $null = [System.Runtime.InteropServices.Marshal]::ReleaseComObject($ns)
+    if ($reopened) { $null = [System.Runtime.InteropServices.Marshal]::ReleaseComObject($reopened) }
+    if ($backup) { $null = [System.Runtime.InteropServices.Marshal]::ReleaseComObject($backup) }
+    if ($store) { $null = [System.Runtime.InteropServices.Marshal]::ReleaseComObject($store) }
+    if ($ns) { $null = [System.Runtime.InteropServices.Marshal]::ReleaseComObject($ns) }
 }
 
 # Main script starts here
@@ -126,14 +126,14 @@ try {
 }
 
 # Show the list, and get user input
-$mailboxes = Get-Mailboxes -Outlook $Outlook
-$mailboxes | Select-Object @{Name = 'Index'; Expression = { $mailboxes.IndexOf($_) + 1 }}, DisplayName, IsOpen | Format-Table -AutoSize
-$input = Read-Host "Enter mailbox number, or press 'Enter' to backup all mailboxes"
+$mailboxes = @(Get-Mailboxes -Outlook $Outlook)
+for ($i = 0; $i -lt $mailboxes.Count; $i++) { Write-Output "$($i + 1). $($mailboxes[$i].DisplayName) (Open: $($mailboxes[$i].IsOpen))" }
+$userInput = Read-Host "Enter mailbox number, or press 'Enter' to backup all mailboxes"
 [int]$parsedInput = 0
-$parsed = [int]::TryParse($input, [ref]$parsedInput)
+$parsed = [int]::TryParse($userInput, [ref]$parsedInput)
 
 # Verify and further process the answer
-if ($input -eq '' -or $input -eq 'all') {
+if ($userInput -eq '' -or $userInput -eq 'all') {
     $mailboxesToBackup = $mailboxes
 } elseif ($parsed -and $parsedInput -ge 1 -and $parsedInput -le $mailboxes.Count) {
     $mailboxesToBackup = $mailboxes[$parsedInput - 1]
@@ -151,10 +151,11 @@ try {
 
 # Iterate over the mailboxes found, show some stats after each backup
 foreach ($mailbox in $mailboxesToBackup) {
-    $mailboxName = $mailbox.DisplayName -replace '[\\/:"*?<>|]', '_'
+    $mailboxName = $mailbox.DisplayName
+    $safeName = $mailboxName -replace '[\\/:"*?<>|]', '_'
 	Write-Output "`nBackup started  : $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
     Write-Output "Backup mailbox  : ${mailboxName}"
-    $pstPath = Join-Path $backupDir "export_$mailboxName.pst"
+    $pstPath = Join-Path $backupDir "export_$safeName.pst"
     $result = Export-PST -Name $mailboxName -Path $pstPath -Outlook $Outlook
     $fileSize = '{0:N2}' -f ((Get-Item $pstPath).Length / 1MB)
 	Write-Output "Backup finished : $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
